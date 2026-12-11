@@ -27,27 +27,6 @@
     width: 100%; height: 100%;
     cursor: none;
   }
-  .hud-top {
-    position: fixed;
-    top: calc(14px + env(safe-area-inset-top));
-    left: 50%; transform: translateX(-50%);
-    z-index: 10; pointer-events: none;
-    display: flex; align-items: center; gap: 8px;
-    padding: 7px 14px; border-radius: 999px;
-    background: rgba(20, 4, 6, 0.62);
-    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(247, 238, 220, 0.16);
-    font-size: 12px; letter-spacing: -0.01em; color: var(--cream);
-    white-space: nowrap;
-    transition: opacity 0.35s ease;
-  }
-  .hud-top .dot {
-    width: 6px; height: 6px; border-radius: 50%;
-    background: var(--gold); box-shadow: 0 0 8px var(--gold);
-    animation: pulse 1.8s infinite;
-  }
-  @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.45;transform:scale(.75)} }
-
   .hud-bottom {
     position: fixed;
     bottom: calc(18px + env(safe-area-inset-bottom));
@@ -91,11 +70,6 @@
 <body>
 <div class="stage">
   <canvas id="gl"></canvas>
-</div>
-
-<div class="hud-top" id="hint">
-  <span class="dot"></span>
-  <span id="hintText">문질러서 X-ray 투시 · 꾹 누르면 봉인 해제</span>
 </div>
 
 <svg class="hold-ring" id="ring" viewBox="0 0 84 84">
@@ -292,7 +266,6 @@
     mode: 'xray' // 'xray' | 'inside' | 'poster'
   };
 
-  const hintText = document.getElementById('hintText');
   const ring = document.getElementById('ring');
   const ringArc = document.getElementById('ringArc');
   const btnXray = document.getElementById('btnXray');
@@ -306,13 +279,10 @@
     btnPoster.classList.toggle('active', m === 'poster');
     if (m === 'xray') {
       state.targetDive = 0; state.targetFull = 0;
-      hintText.textContent = '문질러서 X-ray 투시 · 꾹 누르면 봉인 해제';
     } else if (m === 'inside') {
       state.targetDive = 0; state.targetFull = 1;
-      hintText.textContent = '종이 너머 HGG 오븐과 레시피 전체 보기';
     } else {
       state.targetDive = 1; state.targetFull = 0;
-      hintText.textContent = '12월 20일 일요일 · 용산 제비댁에서 만나요!';
     }
   }
 
