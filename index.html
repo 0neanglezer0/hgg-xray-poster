@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<title>HGG · 빨간 봉투 X-ray</title>
+<style>
+  :root {
+    --bg: #1e0508;
+    --cream: #f7eedc;
+    --gold: #ffd479;
+    --red: #8c1722;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: var(--bg); color: var(--cream);
+    font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
+    touch-action: none;
+  }
+  .stage {
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  canvas#gl {
+    display: block;
+    width: 100%; height: 100%;
+    max-width: 100vw; max-height: 100vh;
+    cursor: none;
+  }
+  .hud-top {
+    position: fixed;
+    top: calc(14px + env(safe-area-inset-top));
+    left: 50%; transform: translateX(-50%);
+    z-index: 10; pointer-events: none;
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 14px; border-radius: 999px;
+    background: rgba(20, 4, 6, 0.62);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(247, 238, 220, 0.16);
+    font-size: 12px; letter-spacing: -0.01em; color: var(--cream);
+    white-space: nowrap;
+    transition: opacity 0.35s ease;
+  }
+  .hud-top .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--gold); box-shadow: 0 0 8px var(--gold);
+    animation: pulse 1.8s infinite;
+  }
+  @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.45;transform:scale(.75)} }
+
+  .hud-bottom {
+    position: fixed;
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    left: 50%; transform: translateX(-50%);
+    z-index: 10;
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px; border-radius: 999px;
+    background: rgba(20, 4, 6, 0.72);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(247, 238, 220, 0.16);
+  }
+  .btn {
+    border: 0; background: transparent; color: var(--cream);
+    font-family: inherit; font-size: 12.5px; font-weight: 600;
+    padding: 8px 14px; border-radius: 999px; cursor: pointer;
+    white-space: nowrap; transition: background 0.2s, color 0.2s, transform 0.15s;
+  }
+  .btn:active { transform: scale(0.95); }
+  .btn.active { background: var(--cream); color: #2b070c; }
+  .btn.gold { background: var(--gold); color: #2b070c; }
+
+  .hold-ring {
+    position: fixed; pointer-events: none; z-index: 9;
+    width: 84px; height: 84px; margin: -42px 0 0 -42px;
+    opacity: 0; transition: opacity 0.15s;
+  }
+  .hold-ring.show { opacity: 1; }
+  .hold-ring circle {
+    fill: none; stroke: var(--gold); stroke-width: 3.5;
+    stroke-linecap: round;
+    transform: rotate(-90deg); transform-origin: 50% 50%;
+  }
+
+  .fallback {
+    display: none; position: fixed; inset: 0; z-index: 20;
+    align-items: center; justify-content: center; text-align: center;
+    padding: 24px; background: var(--bg); color: var(--cream);
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <canvas id="gl"></canvas>
+</div>
+
+<div class="hud-top" id="hint">
+  <span class="dot"></span>
+  <span id="hintText">문질러서 X-ray 투시 · 꾹 누르면 봉인 해제</span>
+</div>
+
+<svg class="hold-ring" id="ring" viewBox="0 0 84 84">
+  <circle cx="42" cy="42" r="36" stroke="rgba(255,255,255,0.18)" stroke-width="3" />
+  <circle id="ringArc" cx="42" cy="42" r="36" stroke-dasharray="226.19" stroke-dashoffset="226.19" />
+</svg>
+
+<div class="hud-bottom">
+  <button class="btn active" id="btnXray">🔍 X-ray</button>
+  <button class="btn" id="btnInside">🥖 속살 전체</button>
+  <button class="btn gold" id="btnPoster">💌 포스터 열기</button>
+</div>
+
+<div class="fallback" id="fallback">
+  <div>이 화면은 WebGL2가 필요해요. 최신 브라우저나 앱에서 열어 주세요.</div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const cv = document.getElementById('gl');
+  const gl = cv.getContext('webgl2', { antialias: true, alpha: false });
+  if (!gl) {
+    document.getElementById('fallback').style.display = 'flex';
+    return;
+  }
+
+  // ---- Audio (iPhone 안전 체크)
+  let ac = null;
+  function initAudio() {
+    if (ac) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try { ac = new AC(); } catch (e) {}
+  }
+  function playTearSound() {
+    if (!ac) return;
+    try {
+      if (ac.state === 'suspended') ac.resume();
+      const dur = 0.45, len = ac.sampleRate * dur;
+      const buf = ac.createBuffer(1, len, ac.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const env = Math.pow(1 - i / len, 1.5);
+        d[i] = (Math.random() * 2 - 1) * env * 0.28;
+      }
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      const flt = ac.createBiquadFilter();
+      flt.type = 'bandpass'; flt.frequency.value = 1400; flt.Q.value = 1.2;
+      src.connect(flt); flt.connect(ac.destination);
+      src.start();
+    } catch (e) {}
+  }
+
+  // ---- Shaders
+  const VS = `#version 300 es
+  void main() {
+    vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+    gl_Position = vec4(p, 0.0, 1.0);
+  }`;
+
+  const FS = `#version 300 es
+  precision highp float;
+  uniform sampler2D uTex1; // layer1_red (sealed)
+  uniform sampler2D uTex2; // layer2_xray (bakery interior)
+  uniform sampler2D uTex3; // layer3_poster (final poster)
+  uniform vec2 uRes;
+  uniform float uImgAspect;
+  uniform vec2 uLens;      // lens pos in UV [0..1]
+  uniform float uRadius;   // lens radius in UV-Y
+  uniform float uTime;
+  uniform float uDive;     // 0 = sealed/xray, 1 = poster revealed
+  uniform float uShowFull; // 1 = full interior xray view
+  uniform float uHold;     // 0..1 hold charge
+  out vec4 outColor;
+
+  float hash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  void main() {
+    vec2 screen = gl_FragCoord.xy / uRes;
+    float screenAspect = uRes.x / uRes.y;
+
+    // Cover/contain fit: fit image nicely inside viewport with subtle zoom on dive
+    vec2 scale;
+    if (screenAspect > uImgAspect) {
+      scale = vec2(uImgAspect / screenAspect, 1.0);
+    } else {
+      scale = vec2(1.0, screenAspect / uImgAspect);
+    }
+    vec2 uv = (screen - 0.5) / scale + 0.5;
+    uv.y = 1.0 - uv.y;
+
+    // Outside image frame -> deep burgundy vignette
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+      float bgGrad = length(screen - 0.5);
+      outColor = vec4(mix(vec3(0.16, 0.03, 0.045), vec3(0.07, 0.01, 0.02), bgGrad), 1.0);
+      return;
+    }
+
+    // Zoom-in dive transform toward center envelope
+    float zoom = mix(1.0, 1.18, sin(uDive * 3.14159));
+    vec2 zUv = (uv - 0.5) / zoom + 0.5;
+
+    // Subtle paper shatter grid during dive transition (0.05 .. 0.75)
+    float shatter = smoothstep(0.02, 0.65, uDive);
+    vec2 cell = floor(uv * vec2(18.0, 22.0));
+    float rnd = hash(cell);
+    float rnd2 = hash(cell + 19.3);
+    vec2 fly = vec2(rnd - 0.5, rnd2 - 0.5) * shatter * 0.45;
+    float tileAlive = 1.0 - smoothstep(rnd * 0.45, rnd * 0.45 + 0.3, uDive);
+
+    vec3 c1 = texture(uTex1, clamp(zUv - fly * 0.3, 0.0, 1.0)).rgb;
+    vec3 c2 = texture(uTex2, zUv).rgb;
+    vec3 c3 = texture(uTex3, zUv).rgb;
+
+    // X-ray lens calculation (aspect-corrected)
+    vec2 d = (uv - uLens) * vec2(uImgAspect, 1.0);
+    float dist = length(d);
+    float r = uRadius * (1.0 + uHold * 0.25);
+
+    // Subtle chromatic aberration near lens rim
+    float rimZone = smoothstep(r * 0.68, r, dist) * (1.0 - smoothstep(r, r * 1.15, dist));
+    vec2 dir = normalize(d + 1e-5);
+    vec3 c2Chroma = vec3(
+      texture(uTex2, clamp(zUv + dir * 0.005 * rimZone, 0.0, 1.0)).r,
+      c2.g,
+      texture(uTex2, clamp(zUv - dir * 0.005 * rimZone, 0.0, 1.0)).b
+    );
+
+    float mask = 1.0 - smoothstep(r * 0.88, r, dist);
+    mask = max(mask, uShowFull);
+
+    // Lens golden rim glow
+    float rim = smoothstep(r * 0.90, r * 0.98, dist) * (1.0 - smoothstep(r * 0.98, r * 1.06, dist));
+    vec3 xrayScene = mix(c1, c2Chroma, mask) + vec3(1.0, 0.82, 0.45) * rim * 0.55 * (1.0 - uShowFull);
+
+    // During dive: shatter red paper / xray into final poster
+    vec3 finalCol = mix(c3, xrayScene, tileAlive * (1.0 - smoothstep(0.55, 0.95, uDive)));
+
+    // Subtle warm paper grain
+    float grain = (hash(uv * 800.0 + fract(uTime)) - 0.5) * 0.02;
+    outColor = vec4(finalCol + grain, 1.0);
+  }`;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  const U = {};
+  ['uTex1','uTex2','uTex3','uRes','uImgAspect','uLens','uRadius','uTime','uDive','uShowFull','uHold']
+    .forEach(k => U[k] = gl.getUniformLocation(prog, k));
+
+  let imgAspect = 4 / 5;
+  function loadTex(unit, url) {
+    return new Promise(res => {
+      const im = new Image();
+      im.onload = () => {
+        if (unit === 0) imgAspect = im.naturalWidth / im.naturalHeight;
+        const t = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        res();
+      };
+      im.src = url;
+    });
+  }
+
+  // ---- State
+  const state = {
+    tx: 0.5, ty: 0.48, lx: 0.5, ly: 0.48,
+    auto: true, holding: false, hold: 0,
+    dive: 0, targetDive: 0,
+    showFull: 0, targetFull: 0,
+    mode: 'xray' // 'xray' | 'inside' | 'poster'
+  };
+
+  const hintText = document.getElementById('hintText');
+  const ring = document.getElementById('ring');
+  const ringArc = document.getElementById('ringArc');
+  const btnXray = document.getElementById('btnXray');
+  const btnInside = document.getElementById('btnInside');
+  const btnPoster = document.getElementById('btnPoster');
+
+  function setMode(m) {
+    state.mode = m;
+    btnXray.classList.toggle('active', m === 'xray');
+    btnInside.classList.toggle('active', m === 'inside');
+    btnPoster.classList.toggle('active', m === 'poster');
+    if (m === 'xray') {
+      state.targetDive = 0; state.targetFull = 0;
+      hintText.textContent = '문질러서 X-ray 투시 · 꾹 누르면 봉인 해제';
+    } else if (m === 'inside') {
+      state.targetDive = 0; state.targetFull = 1;
+      hintText.textContent = '종이 너머 HGG 오븐과 레시피 전체 보기';
+    } else {
+      state.targetDive = 1; state.targetFull = 0;
+      hintText.textContent = '12월 20일 일요일 · 용산 제비댁에서 만나요!';
+    }
+  }
+
+  btnXray.onclick = () => setMode('xray');
+  btnInside.onclick = () => setMode('inside');
+  btnPoster.onclick = () => { initAudio(); playTearSound(); setMode('poster'); };
+
+  function clientToImageUV(cx, cy) {
+    const w = window.innerWidth, h = window.innerHeight;
+    const sa = w / h;
+    let sx = 1, sy = 1;
+    if (sa > imgAspect) sx = imgAspect / sa; else sy = sa / imgAspect;
+    const u = ((cx / w) - 0.5) / sx + 0.5;
+    const v = ((cy / h) - 0.5) / sy + 0.5;
+    return [Math.max(0, Math.min(1, u)), Math.max(0, Math.min(1, v))];
+  }
+
+  function updatePointer(cx, cy) {
+    const [u, v] = clientToImageUV(cx, cy);
+    state.tx = u; state.ty = v;
+    ring.style.left = cx + 'px';
+    ring.style.top = cy + 'px';
+  }
+
+  cv.addEventListener('pointerdown', e => {
+    initAudio();
+    state.auto = false;
+    updatePointer(e.clientX, e.clientY);
+    if (state.mode === 'xray') {
+      state.holding = true;
+      ring.classList.add('show');
+    }
+  });
+  window.addEventListener('pointermove', e => {
+    state.auto = false;
+    updatePointer(e.clientX, e.clientY);
+  });
+  window.addEventListener('pointerup', () => {
+    state.holding = false;
+    ring.classList.remove('show');
+  });
+  window.addEventListener('pointercancel', () => {
+    state.holding = false;
+    ring.classList.remove('show');
+  });
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cv.width = Math.round(window.innerWidth * dpr);
+    cv.height = Math.round(window.innerHeight * dpr);
+    gl.viewport(0, 0, cv.width, cv.height);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  Promise.all([
+    loadTex(0, 'layer1_red.png'),
+    loadTex(1, 'layer2_xray.png'),
+    loadTex(2, 'layer3_poster.jpg')
+  ]).then(() => {
+    gl.uniform1i(U.uTex1, 0);
+    gl.uniform1i(U.uTex2, 1);
+    gl.uniform1i(U.uTex3, 2);
+
+    let last = performance.now();
+    function frame(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const t = now / 1000;
+
+      if (state.auto && state.mode === 'xray') {
+        state.tx = 0.5 + Math.cos(t * 0.9) * 0.22;
+        state.ty = 0.48 + Math.sin(t * 1.2) * 0.16;
+      }
+
+      const k = 1 - Math.exp(-dt * 12);
+      state.lx += (state.tx - state.lx) * k;
+      state.ly += (state.ty - state.ly) * k;
+
+      if (state.holding && state.mode === 'xray') {
+        state.hold = Math.min(1, state.hold + dt / 0.72);
+        ringArc.style.strokeDashoffset = (226.19 * (1 - state.hold)).toFixed(1);
+        if (state.hold >= 1) {
+          state.holding = false;
+          ring.classList.remove('show');
+          playTearSound();
+          setMode('poster');
+        }
+      } else {
+        state.hold = Math.max(0, state.hold - dt * 3);
+      }
+
+      state.dive += (state.targetDive - state.dive) * (1 - Math.exp(-dt * 4.5));
+      state.showFull += (state.targetFull - state.showFull) * (1 - Math.exp(-dt * 7));
+
+      gl.uniform2f(U.uRes, cv.width, cv.height);
+      gl.uniform1f(U.uImgAspect, imgAspect);
+      gl.uniform2f(U.uLens, state.lx, state.ly);
+      gl.uniform1f(U.uRadius, 0.19);
+      gl.uniform1f(U.uTime, t);
+      gl.uniform1f(U.uDive, state.dive);
+      gl.uniform1f(U.uShowFull, state.showFull);
+      gl.uniform1f(U.uHold, state.hold);
+
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  });
+})();
+</script>
+</body>
+</html>
