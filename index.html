@@ -21,12 +21,10 @@
   .stage {
     position: fixed; inset: 0;
     display: flex; align-items: center; justify-content: center;
-    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
   }
   canvas#gl {
     display: block;
     width: 100%; height: 100%;
-    max-width: 100vw; max-height: 100vh;
     cursor: none;
   }
   .hud-top {
@@ -185,12 +183,13 @@
     vec2 screen = gl_FragCoord.xy / uRes;
     float screenAspect = uRes.x / uRes.y;
 
-    // Cover/contain fit: fit image nicely inside viewport with subtle zoom on dive
+    // Cover/contain fit: keep exact 4:5 aspect ratio on all screens without squishing
     vec2 scale;
     if (screenAspect > uImgAspect) {
-      scale = vec2(uImgAspect / screenAspect, 1.0);
+      float pad = 0.88; // leave clean breathing room for top/bottom HUD on wide screens
+      scale = vec2((uImgAspect / screenAspect) * pad, pad);
     } else {
-      scale = vec2(1.0, screenAspect / uImgAspect);
+      scale = vec2(0.96, (screenAspect / uImgAspect) * 0.96);
     }
     vec2 uv = (screen - 0.5) / scale + 0.5;
     uv.y = 1.0 - uv.y;
@@ -322,12 +321,21 @@
   btnPoster.onclick = () => { initAudio(); playTearSound(); setMode('poster'); };
 
   function clientToImageUV(cx, cy) {
-    const w = window.innerWidth, h = window.innerHeight;
+    const rect = cv.getBoundingClientRect();
+    const w = rect.width || window.innerWidth;
+    const h = rect.height || window.innerHeight;
     const sa = w / h;
     let sx = 1, sy = 1;
-    if (sa > imgAspect) sx = imgAspect / sa; else sy = sa / imgAspect;
-    const u = ((cx / w) - 0.5) / sx + 0.5;
-    const v = ((cy / h) - 0.5) / sy + 0.5;
+    if (sa > imgAspect) {
+      const pad = 0.88;
+      sx = (imgAspect / sa) * pad;
+      sy = pad;
+    } else {
+      sx = 0.96;
+      sy = (sa / imgAspect) * 0.96;
+    }
+    const u = (((cx - rect.left) / w) - 0.5) / sx + 0.5;
+    const v = (((cy - rect.top) / h) - 0.5) / sy + 0.5;
     return [Math.max(0, Math.min(1, u)), Math.max(0, Math.min(1, v))];
   }
 
@@ -362,8 +370,11 @@
 
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    cv.width = Math.round(window.innerWidth * dpr);
-    cv.height = Math.round(window.innerHeight * dpr);
+    const rect = cv.getBoundingClientRect();
+    const w = rect.width || window.innerWidth;
+    const h = rect.height || window.innerHeight;
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
     gl.viewport(0, 0, cv.width, cv.height);
   }
   window.addEventListener('resize', resize);
